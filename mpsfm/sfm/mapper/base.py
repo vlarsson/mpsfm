@@ -12,6 +12,7 @@ from mpsfm.sfm.mapper.registration import MpsfmRegistration
 from mpsfm.sfm.mapper.triangulator import MpsfmTriangulator
 from mpsfm.sfm.scene.correspondences import Correspondences
 from mpsfm.sfm.scene.reconstruction import MpsfmReconstruction
+from mpsfm.utils import timing
 from mpsfm.utils.tools import log_status
 
 
@@ -615,12 +616,14 @@ class MpsfmMapper(BaseClass):
     def integrate_bundle(self, imids, int_covs=True, cache_device="cpu", **kwargs):
         """Integrates bundle for given image ids"""
         for imid in imids:
-            change = self.mpsfm_rec.images[imid].integrate(cache_device=cache_device)
+            with timing.timed("dense_integration"):
+                change = self.mpsfm_rec.images[imid].integrate(cache_device=cache_device)
             if int_covs and change and self.first_refinement:
-                H = self.mpsfm_rec.images[imid].calculate_hessian(
-                    downscaled=self.mpsfm_rec.images[imid].conf.downscaled,
-                )
-                self.mpsfm_rec.images[imid].calculate_int_covs_at_kps(H)
+                with timing.timed("dense_covariances"):
+                    H = self.mpsfm_rec.images[imid].calculate_hessian(
+                        downscaled=self.mpsfm_rec.images[imid].conf.downscaled,
+                    )
+                    self.mpsfm_rec.images[imid].calculate_int_covs_at_kps(H)
 
         if not self.conf.int_covs_every_iter:
             self.first_refinement = False

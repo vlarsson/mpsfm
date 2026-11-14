@@ -1,3 +1,5 @@
+import os
+
 import numpy as np
 import pyceres
 import pycolmap
@@ -5,6 +7,7 @@ from pyceres import Problem
 from pycolmap import LossFunctionType
 
 from mpsfm.baseclass import BaseClass
+from mpsfm.utils import timing
 
 
 def fit_robust_gaussian_mad(data):
@@ -13,6 +16,22 @@ def fit_robust_gaussian_mad(data):
     mad = np.median(np.abs(data - mu))
     sigma = 1.4826 * mad
     return mu, sigma
+
+
+class DiagonalGaussianPrior(pyceres.CostFunction):
+    """Residuals w * x for one parameter block (zero-mean prior with per-entry inverse std w)."""
+
+    def __init__(self, inv_std):
+        super().__init__()
+        self.inv_std = np.asarray(inv_std, dtype=np.float64)
+        self.set_num_residuals(len(self.inv_std))
+        self.set_parameter_block_sizes([len(self.inv_std)])
+
+    def Evaluate(self, parameters, residuals, jacobians):
+        residuals[:] = self.inv_std * parameters[0]
+        if jacobians is not None and jacobians[0] is not None:
+            jacobians[0][:] = np.diag(self.inv_std).ravel()
+        return True
 
 
 class Optimizer(BaseClass):
@@ -32,6 +51,12 @@ class Optimizer(BaseClass):
         "gross_outliers": False,
         "single_rescale": True,
         "min_truncation_mult": None,
+        # low-rank depth basis (only used for images whose Depth has a basis)
+        "basis_optimize_offset": True,  # optimize theta[0] (per-image log-scale) jointly in BA
+        "basis_min_obs_per_coeff": 5,  # keep theta constant if fewer depth observations than this * dim
+        # zero-mean Gaussian priors on theta (std in log-depth units; the basis is whitened). None = no prior
+        "basis_prior_std": None,  # on the basis coefficients beta
+        "basis_offset_prior_std": None,  # on the offset theta[0] (relative to the robust scale alignment)
         "verbose": 0,
     }
 
@@ -104,6 +129,7 @@ class Optimizer(BaseClass):
         bundler = pycolmap.create_default_bundle_adjuster(options, ba_config, self.mpsfm_rec.rec)
 
         problem = bundler.problem
+        self._priors = []
         scale_filter_factor = self.conf.scale_filter_factor
         gross_outliers = self.conf.gross_outliers
         param_multiplier *= self.truncation_multiplier
@@ -129,7 +155,7 @@ class Optimizer(BaseClass):
             kps_with3D = image.keypoint_coordinates(p2Ds)
             valid = image.depth.valid_at_kps(kps_with3D)
             kps_with3D = kps_with3D[valid]
-            if depth_type == "update":
+            if depth_type == "update" or image.depth.has_basis:  # basis: data = prior * exp(correction)
                 depths = image.depth.data_at_kps(kps_with3D)
             else:
                 depths = image.depth.data_prior_at_kps(kps_with3D)
@@ -160,6 +186,12 @@ class Optimizer(BaseClass):
             params = m * variances**0.5 / depths
             magnitudes = depths**2 * inv_uncert
 
+            if image.depth.has_basis:
+                with timing.timed("basis_setup"):
+                    self.__add_basis_residuals(problem, image, imid, kps_with3D[mask], p3Ds, magnitudes, params,
+                                               depth_loss_type, fix_pose=fix_pose)
+                continue
+
             pycolmap.create_depth_bundle_adjuster(
                 problem,
                 imid,
@@ -182,7 +214,53 @@ class Optimizer(BaseClass):
                 problem.set_manifold(shift_scale[imid], pyceres.SubsetManifold(2, fix_shiftscale))
 
         self.solve(problem)
+        for imid in optim_ids:
+            depth = self.mpsfm_rec.images[imid].depth
+            with timing.timed("basis_refresh"):
+                depth.refresh_from_basis()
+            if depth.has_basis and depth.activated and os.environ.get("MPSFM_BASIS_DEBUG"):
+                print(f"basis {imid}: offset={depth.theta[0]:.4f} |beta|={np.linalg.norm(depth.theta[1:]):.4f}")
         return bundler, shift_scale
+
+    def __add_basis_residuals(self, problem, image, imid, kps, p3Ds, magnitudes, params, loss_type, fix_pose):
+        """Log-depth residuals against the basis-corrected prior, with per-image coefficients theta."""
+        depth = image.depth
+        prior_depths = depth.data_prior_at_kps(kps)
+        ok = prior_depths > 0
+        if ok.sum() == 0:
+            return
+        basis = depth.basis_at_kps(kps[ok])
+        # residual is in log space: magnitude = 1 / sigma_log^2 (sigma_log = std / depth), scale = m * sigma_log
+        pycolmap.create_depth_basis_bundle_adjuster(
+            problem,
+            imid,
+            p3Ds[ok],
+            prior_depths[ok],
+            basis,
+            magnitudes[ok],
+            params[ok],
+            loss_type,
+            depth.theta,
+            self.mpsfm_rec.rec,
+        )
+        theta_dim = len(depth.theta)
+        if fix_pose or ok.sum() < self.conf.basis_min_obs_per_coeff * theta_dim:
+            problem.set_parameter_block_constant(depth.theta)
+            return
+        if not self.conf.basis_optimize_offset:
+            if theta_dim == 1:
+                problem.set_parameter_block_constant(depth.theta)
+                return
+            problem.set_manifold(depth.theta, pyceres.SubsetManifold(theta_dim, [0]))
+        inv_std = np.zeros(theta_dim)
+        if self.conf.basis_offset_prior_std is not None:
+            inv_std[0] = 1 / self.conf.basis_offset_prior_std
+        if self.conf.basis_prior_std is not None:
+            inv_std[1:] = 1 / self.conf.basis_prior_std
+        if np.any(inv_std > 0):
+            prior = DiagonalGaussianPrior(inv_std)
+            self._priors.append(prior)  # keep the Python cost alive while the problem exists
+            problem.add_residual_block(prior, None, [depth.theta])
 
     def __build_shiftscale_problem(
         self, bundle, allow_scale_filter=False, allow_metric_scale_filter=False
@@ -262,7 +340,8 @@ class Optimizer(BaseClass):
 
     def ba(self, bundle, mode, **kwargs) -> tuple[Problem, bool]:
         """Optimizes per frame data and 3d points in entire reconstruction"""
-        problem, _ = self.__build_problem(bundle, fix_pose=False, fix_scale=True, mode=mode, **kwargs)
+        with timing.timed("ba_total"):
+            problem, _ = self.__build_problem(bundle, fix_pose=False, fix_scale=True, mode=mode, **kwargs)
         return problem, True
 
     def optimize_prior_shiftscale(self, bundle, **kwargs) -> tuple[dict, bool]:
@@ -277,9 +356,10 @@ class Optimizer(BaseClass):
         """Refines triangulated 3d points with depth maps keeping poses fixed. \
             If depth maps are not activated, only the reprojection erors minimized"""
 
-        problem, _ = self.__build_problem(
-            bundle, fix_pose=True, fix_scale=True, depth_loss_name=self.conf.ref3d_loss_name, **kwargs
-        )
+        with timing.timed("ref3d_total"):
+            problem, _ = self.__build_problem(
+                bundle, fix_pose=True, fix_scale=True, depth_loss_name=self.conf.ref3d_loss_name, **kwargs
+            )
         return problem, True
 
     def solve(self, problem):
@@ -289,7 +369,8 @@ class Optimizer(BaseClass):
         options.minimizer_progress_to_stdout = bool(self.conf.verbose > 3)
         options.num_threads = -1
         summary = pyceres.SolverSummary()
-        pyceres.solve(options, problem, summary)
+        with timing.timed("ceres_solve"):
+            pyceres.solve(options, problem, summary)
         self.log(summary.BriefReport(), level=2)
 
     def update_truncation_multiplier(self, imids):

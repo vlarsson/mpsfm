@@ -6,6 +6,7 @@ from omegaconf import OmegaConf
 
 from mpsfm.eval.sfm.relative_pose import EvalRelativePose
 from mpsfm.sfm.reconstruction_manager import ReconstructionManager
+from mpsfm.utils import timing
 
 
 class ArgsToConf:
@@ -177,10 +178,12 @@ class BaseTest:
 
                 ReconstructionManager.freeze_conf = False
                 self.reconstruction_manager = ReconstructionManager(self.conf, models=models)
-                mpsfm_rec = self.reconstruction_manager(
-                    extract_only=extract_only,
-                    **init_info,
-                )
+                timing.reset()
+                with timing.timed("reconstruction_total"):
+                    mpsfm_rec = self.reconstruction_manager(
+                        extract_only=extract_only,
+                        **init_info,
+                    )
                 models = self.reconstruction_manager.models
 
                 if extract_only:
@@ -192,6 +195,10 @@ class BaseTest:
                 self.eval_obj.summarize()
                 print(f"Saving results to {results_dir}...")
                 self.eval_obj.save_results(results_dir)
+                timing_summary = timing.summary()
+                timing_summary["num_registered"] = len(mpsfm_rec.registered_images)
+                with open(results_dir / "timing.yaml", "w") as f:
+                    yaml.safe_dump(timing_summary, f)
             except Exception as e:
                 if self.conf.terminate:
                     raise e

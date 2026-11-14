@@ -1,0 +1,40 @@
+# MP-SfM with a low-rank log-depth basis optimized jointly in BA (replaces the dense
+# normal-integration depth refinement). Self-contained final configuration.
+#
+# Per image: log D = log D_prior + theta_0 + basis^T beta, with D_prior the MoGe-2 depth
+# (after MP-SfM's robust scale alignment), basis the first 16 PCA-whitened directions of the
+# features entering MoGe-2's last points-head conv, theta_0 a free log-scale offset, and a
+# zero-mean Gaussian (ridge) prior with std 0.02 on each beta. tau_beta = 0.02 was checked on
+# held-out scenes (bridge, living_room, terrains, exhibition_hall); results are flat over 0.01-0.1.
+#
+# Requirements:
+#   - pycolmap built from the COLMAP fork branch mpsfm_depth_basis
+#     (adds pycolmap.create_depth_basis_bundle_adjuster)
+#   - moge (see requirements.txt); the moge2 extractor stores depth + basis in the cache
+#
+# Run / aggregate (ETH3D testsets: minimal, leq5, leq10, leq30, all):
+#   python scripts/benchmark.py -d eth3d -m leq30 -c paper/repr-sp-lg_moge2-basis-ridge-freeoff
+#   python scripts/aggregate_experiments/eth3d.py -m leq30 -c repr-sp-lg_moge2-basis-ridge-freeoff
+#
+# Baselines with the same depth prior: repr-sp-lg_moge2 (dense refinement),
+# repr-sp-lg_moge2-noint (no refinement).
+#
+# Reference results (SP+LG, AUC @1/5/20 deg):
+#   minimal 28.4/55.9/70.2   <5% 28.5/57.3/70.3   <10% 32.3/56.7/68.3
+#   <30%    59.9/79.9/86.1 (mean of 3 runs)   all 75.1/88.6/92.1
+reconstruction:
+  image:
+    normals:
+      flip_consistency: true
+    depth:
+      depth_uncertainty: 0.08  # MoGe-2 has no predicted uncertainty: std = 0.08 * depth
+      prior_uncertainty: false
+      basis_rank: 16
+extractors:
+  depth: moge2
+  normals: metric3dv2-nfc  # as in MP-SfM (dense integration itself is disabled below)
+dataset:
+  resize_max: null
+integrate: false  # no dense normal integration; the basis replaces it
+ba:
+  basis_prior_std: 0.02  # tau_beta; offset theta_0 has no prior (basis_offset_prior_std: null)

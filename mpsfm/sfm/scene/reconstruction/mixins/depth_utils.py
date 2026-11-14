@@ -55,6 +55,7 @@ class DepthUtils:
             if not self.images[imid].depth.activated:
                 self.images[imid].depth.activated = True
                 self.images[imid].depth.data = self.images[imid].depth.data_prior.copy()
+                self.images[imid].depth.refresh_from_basis()
 
     def _rescale_prior(self, imid, shift, scale):
         """Rescales depth prior"""
@@ -65,7 +66,10 @@ class DepthUtils:
 
     def __rescale_update(self, imid, shift, scale, rescale_depth=False):
         """Rescales optimized depth"""
-        if rescale_depth and self.images[imid].depth.activated:
+        if self.images[imid].depth.has_basis:
+            # the refined depth is always the scaled prior times the basis correction
+            self.images[imid].depth.refresh_from_basis()
+        elif rescale_depth and self.images[imid].depth.activated:
             self.images[imid].depth.data = self.images[imid].depth.data * scale + shift
 
         self.images[imid].depth.uncertainty_update *= scale**2

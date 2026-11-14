@@ -2,6 +2,8 @@
 
 import cv2
 import numpy as np
+import torch
+from torch.nn import functional as F
 
 from mpsfm.baseclass import BaseClass
 from mpsfm.sfm.scene.image.mixins.priorutils import PriorUtils
@@ -26,6 +28,12 @@ class Depth(BaseClass, PriorUtils):
         "flip_consistency": False,  # uncertainties via computing difference between the depth estimates of
         # the image and the flipped image
         "depth_uncertainty": 0.0263,  # uncertainty created by multiplying the depth by a constant
+        # low-rank log-depth basis: log D = log D_prior + theta[0] + basis^T theta[1:]
+        "basis_rank": 0,  # 0 disables the basis
+        "basis_eigenvalue_floor": 1e-6,  # drop directions with variance below floor * largest
+        # False: scale direction j by sqrt(lambda_j / lambda_0), i.e. PCA without whitening (leading direction
+        # keeps unit variance), like perturbing the last layer's weights isotropically
+        "basis_whiten": True,
         "verbose": 0,
     }
 
@@ -127,6 +135,43 @@ class Depth(BaseClass, PriorUtils):
 
         self.uncertainty_update = self.uncertainty_at_kps(kps)
 
+        self.basis = None
+        self.theta = None
+        if self.conf.basis_rank > 0:
+            assert "basis" in depth_dict, "Depth prior has no basis. Use a basis extractor (e.g. moge2)"
+            eigenvalues = depth_dict["basis_eigenvalues"]
+            keep = int(min(self.conf.basis_rank, (eigenvalues > self.conf.basis_eigenvalue_floor * eigenvalues[0]).sum()))
+            self.basis = np.ascontiguousarray(depth_dict["basis"][:keep].astype(np.float64))  # [r, h, w]
+            if not self.conf.basis_whiten:
+                self.basis *= np.sqrt(eigenvalues[:keep] / eigenvalues[0]).astype(np.float64)[:, None, None]
+            self.theta = np.zeros(keep + 1, dtype=np.float64)
+
+    @property
+    def has_basis(self):
+        return self.basis is not None
+
+    def basis_at_kps(self, kps):
+        """Basis values at keypoints, [N, r] (same sampling convention as _data_at_kps)."""
+        kp = torch.tensor(np.atleast_2d(kps) * np.array([self.camera.sx, self.camera.sy]), dtype=torch.float64)
+        H, W = self.data_prior.shape[:2]
+        kp[:, 0] = (kp[:, 0] / (W - 1)) * 2 - 1
+        kp[:, 1] = (kp[:, 1] / (H - 1)) * 2 - 1
+        basis_t = torch.from_numpy(self.basis)[None]
+        sampled = F.grid_sample(basis_t, kp[None, None], mode="bilinear", padding_mode="border", align_corners=True)
+        return np.ascontiguousarray(sampled[0, :, 0].numpy().T)
+
+    def log_correction(self):
+        """Full-resolution log-depth correction defined by theta."""
+        coarse = self.theta[0] + np.tensordot(self.theta[1:], self.basis, axes=1)
+        H, W = self.data_prior.shape[:2]
+        full = F.interpolate(torch.from_numpy(coarse)[None, None], (H, W), mode="bilinear", align_corners=True)
+        return full[0, 0].numpy()
+
+    def refresh_from_basis(self):
+        """Recompute the refined depth from the (scaled) prior and the basis coefficients."""
+        if self.has_basis and self.activated:
+            self.data = (self.data_prior * np.exp(self.log_correction())).astype(self.data_prior.dtype)
+
     def reset(self):
         """Reset the depth class to its initial state."""
         self.data_prior /= self.scale
@@ -136,3 +181,5 @@ class Depth(BaseClass, PriorUtils):
         self.shift = 0
         self.activated = False
         self.data = None
+        if self.theta is not None:
+            self.theta[:] = 0
