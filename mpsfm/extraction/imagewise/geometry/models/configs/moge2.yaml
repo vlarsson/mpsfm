@@ -1,0 +1,13 @@
+dataset:
+    return_types:
+        - "image"
+        - "intrinsics"
+model:
+    name: moge2
+    write_name: moge2
+    return_types:
+        - depth
+        - valid
+        - basis
+        - basis_eigenvalues
+    scale: 1

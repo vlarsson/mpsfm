@@ -26,6 +26,9 @@ plyfile
 # Optional: xformers (can cause compatibility issues with PyTorch)
 # xformers
 
+# MoGe-2 (depth prior with log-depth basis)
+moge @ git+https://github.com/microsoft/MoGe.git@0286b495230a074aadf1c76cc5c679e943e5d1c6
+
 # Sky segmentation
 onnxruntime
 

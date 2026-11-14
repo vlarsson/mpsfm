@@ -1,0 +1,14 @@
+# Same as repr-sp-lg_m3dv2, but with MoGe-2 depth (no predicted uncertainty).
+# Normals (and their uncertainties) still come from Metric3D-v2.
+reconstruction:
+  image:
+    normals:
+      flip_consistency: true
+    depth:
+      depth_uncertainty: 0.08
+      prior_uncertainty: false
+extractors:
+  depth: moge2
+  normals: metric3dv2-nfc
+dataset:
+  resize_max: null

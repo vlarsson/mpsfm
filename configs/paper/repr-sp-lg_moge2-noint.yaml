@@ -1,0 +1,4 @@
+# MoGe-2 depth, no depth refinement (scale-only alignment, as MP-SfM integrate: false)
+defaults:
+  - repr-sp-lg_moge2
+integrate: false
