@@ -1,0 +1,9 @@
+# rank-16 unwhitened basis, ridge on beta tau=2.0, offset free (tau sweep)
+defaults:
+  - repr-sp-lg_moge2-basis
+reconstruction:
+  image:
+    depth:
+      basis_whiten: false
+ba:
+  basis_prior_std: 2.0

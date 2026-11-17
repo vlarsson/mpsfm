@@ -1,0 +1,6 @@
+# rank-16 basis with a ridge prior on beta (and on the offset)
+defaults:
+  - repr-sp-lg_moge2-basis
+ba:
+  basis_prior_std: 0.02
+  basis_offset_prior_std: 0.05

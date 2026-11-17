@@ -1,0 +1,3 @@
+# timing run (identical to repr-sp-lg_moge2-basis-ridge-freeoff, separate experiment dir)
+defaults:
+  - repr-sp-lg_moge2-basis-ridge-freeoff

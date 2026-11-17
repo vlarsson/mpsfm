@@ -1,0 +1,9 @@
+# MoGe-2 depth with a low-rank log-depth basis optimized jointly in BA
+# (replaces the dense normal-integration refinement).
+defaults:
+  - repr-sp-lg_moge2
+integrate: false
+reconstruction:
+  image:
+    depth:
+      basis_rank: 16

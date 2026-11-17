@@ -1,0 +1,10 @@
+# rank-16 basis without whitening (direction j scaled by sqrt(lambda_j/lambda_0)),
+# ridge on beta, offset free
+defaults:
+  - repr-sp-lg_moge2-basis
+reconstruction:
+  image:
+    depth:
+      basis_whiten: false
+ba:
+  basis_prior_std: 0.05

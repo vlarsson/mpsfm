@@ -1,0 +1,6 @@
+defaults:
+  - repr-sp-lg_moge2-basis
+reconstruction:
+  image:
+    depth:
+      basis_rank: 4
