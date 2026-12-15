@@ -36,6 +36,7 @@ class MoGe2(BaseModel):
     default_conf = {
         "return_types": ["depth", "valid", "basis", "basis_eigenvalues"],
         "model_name": "Ruicheng/moge-2-vitl-normal",
+        "revision": "cb0e8bbd6b1e243589717c78e750b1ba4c093acf",  # Hugging Face revision of model.pt
         "resolution_level": 9,
         "max_size": 1536,  # long side of the network input (and stored depth)
         "basis_size": 320,  # long side of the stored basis grid
@@ -48,7 +49,7 @@ class MoGe2(BaseModel):
     def _init(self, conf):
         from moge.model.v2 import MoGeModel
 
-        self.model = MoGeModel.from_pretrained(self.conf.model_name).cuda().eval()
+        self.model = MoGeModel.from_pretrained(self.conf.model_name, revision=self.conf.revision).cuda().eval()
         assert self.model.remap_output == "exp", "basis assumes log-linear depth output"
         self._features = []
         self.model.points_head.output_blocks[-1].register_forward_hook(

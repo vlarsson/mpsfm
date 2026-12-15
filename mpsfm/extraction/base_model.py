@@ -2,6 +2,7 @@ import os
 import subprocess
 import sys
 from abc import ABCMeta, abstractmethod
+from pathlib import Path
 
 from omegaconf import OmegaConf
 from torch import nn
@@ -13,7 +14,7 @@ class BaseModel(nn.Module, metaclass=ABCMeta):
     """Base class for extraction models."""
 
     base_default_conf = {
-        "models_dir": str(gvars.ROOT / "local/weights"),
+        "models_dir": str(gvars.WEIGHTS_DIR),
     }
 
     default_conf = {}
@@ -37,7 +38,7 @@ class BaseModel(nn.Module, metaclass=ABCMeta):
             p.requires_grad = False
 
     def _download_model(self):
-        model_path = gvars.ROOT / "local/weights" / self.conf.model_name
+        model_path = Path(self.conf.models_dir, self.conf.model_name)
         if self.conf.require_download and model_path.exists():
             return
 

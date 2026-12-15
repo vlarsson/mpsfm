@@ -25,3 +25,8 @@ Other configs in `configs/paper/`:
   prior strength `-w-t*`, offset handling `-ridge`, `-ridge-fixoff`). tau_beta was tuned on the
   ETH3D scenes bridge, exhibition_hall, living_room and terrains only.
 - `time-*`: copies of the three rows used for the timing measurements.
+
+Paths: benchmark data, caches and results default to `local/benchmarks/` and model weights to
+`local/weights/`. Set `MPSFM_BENCHMARKS_DIR` and `MPSFM_WEIGHTS_DIR` to move them, or override one
+directory with `MPSFM_{ETH3D,SMERF}_{DATA,CACHE,EXP}_DIR` (for example to reuse prepared data
+with fresh caches).
